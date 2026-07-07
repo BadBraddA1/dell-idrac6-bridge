@@ -22,8 +22,8 @@ Typical hardware: PowerEdge R610, R620, R710, T610, etc. with **iDRAC 6 Enterpri
 ### 1. Clone and install dependencies
 
 ```bash
-git clone <your-repo-url> idrac6-bridge
-cd idrac6-bridge
+git clone https://github.com/BadBraddA1/dell-idrac6-bridge.git
+cd dell-idrac6-bridge
 chmod +x idrac6-bridge fix-sol.sh install-deps.sh
 
 # IPMI (required for power, SOL, info)
