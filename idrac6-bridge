@@ -1,0 +1,512 @@
+#!/usr/bin/env python3
+"""Bridge modern Macs to Dell iDRAC 6 (legacy TLS + optional IPMI CLI)."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import ssl
+import subprocess
+import sys
+from pathlib import Path
+
+from proxy import run_proxy
+from viewer import bootstrap_jdk, cmd_console, launch_jnlp_file
+
+
+def load_config_env() -> None:
+    cfg = Path.home() / ".config" / "idrac6-bridge" / "env"
+    if not cfg.is_file():
+        return
+    for line in cfg.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key = key.strip()
+        val = val.strip().strip("'\"")
+        if key and key not in os.environ:
+            os.environ[key] = val
+
+
+load_config_env()
+
+
+def env(name: str, default: str) -> str:
+    return os.environ.get(name, default)
+
+
+DEFAULT_HOST = env("IDRAC_HOST", "")
+DEFAULT_USER = env("IDRAC_USER", "root")
+DEFAULT_PASS = env("IDRAC_PASS", "calvin")
+DEFAULT_PORT = int(env("IDRAC_PORT", "443"))
+DEFAULT_LISTEN = int(env("IDRAC_PROXY_PORT", "8443"))
+
+CONFIG_HELP = """iDRAC host not configured.
+
+  mkdir -p ~/.config/idrac6-bridge
+  cp env.example ~/.config/idrac6-bridge/env
+  chmod 600 ~/.config/idrac6-bridge/env
+  # edit IDRAC_HOST and IDRAC_PASS
+
+Or: IDRAC_HOST=192.168.1.100 IDRAC_PASS=secret ./idrac6-bridge <command>
+"""
+
+
+def require_host(host: str) -> str:
+    host = (host or "").strip()
+    if not host:
+        print(CONFIG_HELP, file=sys.stderr)
+        sys.exit(1)
+    return host
+
+
+def ipmitool_base(host: str, user: str, password: str) -> list[str]:
+    return [
+        "ipmitool",
+        "-I",
+        "lanplus",
+        "-H",
+        host,
+        "-U",
+        user,
+        "-P",
+        password,
+    ]
+
+
+def require_ipmitool() -> None:
+    if subprocess.run(["which", "ipmitool"], capture_output=True).returncode != 0:
+        print(
+            "ipmitool not found. Install with:\n  brew install ipmitool",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
+def run_ipmi(host: str, user: str, password: str, args: list[str]) -> int:
+    require_ipmitool()
+    cmd = ipmitool_base(host, user, password) + args
+    return subprocess.call(cmd)
+
+
+def cmd_proxy(args: argparse.Namespace) -> int:
+    args.host = require_host(args.host)
+    print(f"Proxy: http://127.0.0.1:{args.listen} -> https://{args.host}:{args.port}")
+    print("Open that URL in Safari/Chrome/Firefox for the iDRAC web UI.")
+    print("(Virtual console still needs Java — see README.)")
+    run_proxy(args.host, args.port, args.listen)
+    return 0
+
+
+def cmd_power(args: argparse.Namespace) -> int:
+    args.host = require_host(args.host)
+    action = {
+        "status": ["chassis", "power", "status"],
+        "on": ["chassis", "power", "on"],
+        "off": ["chassis", "power", "off"],
+        "cycle": ["chassis", "power", "reset"],
+        "soft": ["chassis", "power", "soft"],
+    }[args.action]
+    return run_ipmi(args.host, args.user, args.password, action)
+
+
+def ipmi_reachable(host: str, user: str, password: str) -> bool:
+    """IPMI uses UDP/623 — TCP connect checks are misleading on iDRAC."""
+    cmd = ipmitool_base(host, user, password) + ["chassis", "power", "status"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        return proc.returncode == 0 and "Chassis Power" in proc.stdout
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
+def sol_setup_help(host: str) -> str:
+    return f"""SOL needs IPMI over LAN enabled on the iDRAC (port 623).
+
+Right now port 623 on {host} is closed — enable it in the web UI:
+
+  1. ./idrac6-bridge proxy
+  2. Open http://127.0.0.1:8443 and log in
+  3. Go to: iDRAC Settings → Network → IPMI Settings
+     → Enable IPMI over LAN → Apply
+  4. Go to: iDRAC Settings → Serial Communication
+     → Serial Over LAN (SOL) → Enabled → Apply
+
+Then run again:
+
+  ./idrac6-bridge sol
+
+In the SOL session:
+  • You should see BIOS / boot text (server may need to be on)
+  • Exit with Ctrl+] then c  (ipmitool escape)
+  • Ctrl+C also works from this terminal
+"""
+
+
+def cmd_sol(args: argparse.Namespace) -> int:
+    args.host = require_host(args.host)
+    require_ipmitool()
+    if not ipmi_reachable(args.host, args.user, args.password):
+        print(sol_setup_help(args.host), file=sys.stderr)
+        return 1
+    if not sys.stdin.isatty():
+        print(
+            "SOL needs a real terminal (Terminal.app or iTerm).\n"
+            "Run this command directly in Terminal, not through a pipe or IDE shell.",
+            file=sys.stderr,
+        )
+        return 1
+    base = ipmitool_base(args.host, args.user, args.password)
+    baud = getattr(args, "baud", None)
+    if baud:
+        subprocess.run(
+            base + ["sol", "set", "volatile-bit-rate", baud, "1"],
+            capture_output=True,
+        )
+        print(f"SOL baud set to {baud} kbps (must match BIOS Failsafe Baud Rate)")
+    subprocess.run(base + ["sol", "deactivate"], capture_output=True)
+    print("Connecting Serial-over-LAN (exit: Ctrl+] then c, or Ctrl+C here) ...")
+    if baud:
+        print("Garbled text? Try: ./idrac6-bridge sol-setup")
+    else:
+        print("If garbled, try: ./idrac6-bridge sol --baud 57.6  (or 115.2)")
+    print("If blank, press Enter. Ignore 'tcgetattr' warnings on Mac.")
+    cmd = base + ["sol", "activate"]
+    try:
+        return subprocess.call(cmd)
+    except KeyboardInterrupt:
+        print("\nSOL closed.")
+        return 130
+
+
+def cmd_sol_setup(args: argparse.Namespace) -> int:
+    host = require_host(args.host)
+    print(f"""SOL connects to {host}. Fix settings depending on what you see:
+
+── BLANK screen ── server isn't sending serial text yet.
+
+── GARBLED ????? / random symbols ── baud or redirect mismatch (SOL works).
+
+Both need BIOS + iDRAC aligned. Most PowerEdge servers with iDRAC 6 use Serial Device 2.
+
+── iDRAC web UI (./idrac6-bridge proxy → http://127.0.0.1:8443) ──
+
+1. iDRAC Settings → Serial Communication:
+   • External Serial Connector → Remote RAC Console
+   • Serial MUX → Enabled (if shown)
+   • Baud Rate → 115200  (must match BIOS below)
+   • Serial Over LAN → Enabled
+   • Apply
+
+2. Configuration → BIOS Settings → Serial Communication:
+   • Serial Communication → On with Console Redirection via COM2
+   • Serial Port Address → Serial Device 1 = COM1, Serial Device 2 = COM2
+   • External Serial Connector → Serial Device 2
+   • Failsafe Baud Rate → 115200
+   • Remote Terminal Type → VT100/VT220
+   • Redirection After Boot → Enabled
+   • Apply, then Apply at Next Reboot (reboots the server)
+
+── Test during BIOS (clearest signal) ──
+
+  ./idrac6-bridge boot-bios
+  ./idrac6-bridge sol
+
+You should see readable POST/BIOS text. Ctrl+] then c to exit SOL.
+
+── Still garbled at 115200? Try other baud (BIOS + iDRAC must match) ──
+
+  ./idrac6-bridge sol --baud 57.6
+  ./idrac6-bridge sol --baud 19.2
+
+If readable at 57.6, change iDRAC + BIOS Failsafe Baud to 57600 everywhere.
+
+── Garbled only AFTER OS boots? ──
+
+BIOS redirect is fine; the OS serial console is wrong (kernel/grub baud or wrong
+tty). Fix console= on the installed OS, or use ./idrac6-bridge vnc for graphics.
+""")
+    return 0
+
+
+def docker_env() -> dict[str, str]:
+    env = os.environ.copy()
+    colima_sock = Path.home() / ".colima" / "default" / "docker.sock"
+    if colima_sock.exists() and not env.get("DOCKER_HOST"):
+        env["DOCKER_HOST"] = f"unix://{colima_sock}"
+    return env
+
+
+def docker_compose_cmd() -> list[str]:
+    if shutil.which("docker-compose"):
+        return ["docker-compose"]
+    if shutil.which("docker"):
+        return ["docker", "compose"]
+    return []
+
+
+def cmd_fix_sol(args: argparse.Namespace) -> int:
+    require_host(args.host)
+    script = Path(__file__).resolve().parent / "fix-sol.sh"
+    if not script.is_file():
+        print("fix-sol.sh missing", file=sys.stderr)
+        return 1
+    env = os.environ.copy()
+    env.setdefault("IDRAC_HOST", args.host)
+    env.setdefault("IDRAC_USER", args.user)
+    env.setdefault("IDRAC_PASS", args.password)
+    return subprocess.call([str(script)], env=env)
+
+
+def cmd_vnc(args: argparse.Namespace) -> int:
+    if not env("IDRAC_HOST", "").strip():
+        print(CONFIG_HELP, file=sys.stderr)
+        return 1
+    base = Path(__file__).resolve().parent
+    compose_cmd = docker_compose_cmd()
+    if not compose_cmd:
+        print("""Docker not found. Install: brew install colima docker docker-compose
+Then: colima start -f
+""", file=sys.stderr)
+        return 1
+    compose = base / "docker-vnc.yml"
+    env = docker_env()
+    print("Starting iDRAC 6 VNC gateway (first start downloads jars, ~30s) ...")
+    print("Browser: http://127.0.0.1:5800   VNC: 127.0.0.1:5901")
+    print("Stop with Ctrl+C")
+    return subprocess.call(compose_cmd + ["-f", str(compose), "up"], env=env)
+
+
+def cmd_boot_bios(args: argparse.Namespace) -> int:
+    args.host = require_host(args.host)
+    require_ipmitool()
+    if not ipmi_reachable(args.host, args.user, args.password):
+        print(sol_setup_help(args.host), file=sys.stderr)
+        return 1
+    print("Next boot will enter BIOS setup (one time). Rebooting now ...")
+    base = ipmitool_base(args.host, args.user, args.password)
+    subprocess.check_call(base + ["chassis", "bootdev", "bios"])
+    return subprocess.call(base + ["chassis", "power", "reset"])
+
+
+def cmd_info(args: argparse.Namespace) -> int:
+    args.host = require_host(args.host)
+    require_ipmitool()
+    for label, extra in [
+        ("Power", ["chassis", "power", "status"]),
+        ("FRU", ["fru", "print"]),
+        ("Sensor sample", ["sensor", "list"]),
+    ]:
+        print(f"\n=== {label} ===")
+        subprocess.call(ipmitool_base(args.host, args.user, args.password) + extra)
+    return 0
+
+
+def cmd_console_handler(args: argparse.Namespace) -> int:
+    args.host = require_host(args.host)
+    cache = Path(args.cache) if args.cache else None
+    save = Path(args.save_jnlp) if args.save_jnlp else None
+    return cmd_console(
+        args.host,
+        args.user,
+        args.password,
+        args.mode,
+        cache,
+        save,
+    )
+
+
+def cmd_open_jnlp(args: argparse.Namespace) -> int:
+    return launch_jnlp_file(Path(args.file), args.host)
+
+
+def cmd_setup_java(args: argparse.Namespace) -> int:
+    print(
+        """iDRAC 6 KVM needs Java with TLS 1.0 support.
+
+No admin password needed (recommended):
+
+  ./idrac6-bridge bootstrap-jdk
+  ./idrac6-bridge console --mode jar
+
+System-wide install (prompts for Mac password):
+
+  brew install --cask temurin@8
+  brew install --cask openwebstart   # optional, for .jnlp files
+"""
+    )
+    return 0
+
+
+def cmd_bootstrap_jdk(args: argparse.Namespace) -> int:
+    java = bootstrap_jdk()
+    subprocess.call([java, "-version"])
+    return 0
+
+
+def cmd_console_gui(args: argparse.Namespace) -> int:
+    app = Path(__file__).resolve().parent / "IDRAC-KVM.app"
+    if not app.is_dir():
+        print(f"Missing {app}", file=sys.stderr)
+        return 1
+    print(f"Opening {app.name} (GUI mode — window should appear on screen) ...")
+    return subprocess.call(["open", "-W", str(app)])
+
+
+def cmd_test_tls(args: argparse.Namespace) -> int:
+    args.host = require_host(args.host)
+    from proxy import legacy_ssl_context
+
+    ctx = legacy_ssl_context()
+    import socket
+
+    print(f"Testing TLS to {args.host}:{args.port} ...")
+    try:
+        with socket.create_connection((args.host, args.port), timeout=10) as sock:
+            with ctx.wrap_socket(sock, server_hostname=args.host) as ssock:
+                print(f"OK — negotiated {ssock.version()} / {ssock.cipher()[0]}")
+                ssock.sendall(b"GET / HTTP/1.0\r\nHost: " + args.host.encode() + b"\r\n\r\n")
+                ssock.settimeout(30)
+                data = ssock.recv(4096)
+                if data:
+                    first = data.split(b"\r\n", 1)[0].decode(errors="replace")
+                    print(f"HTTP: {first}")
+                else:
+                    print("Connected but no HTTP response (iDRAC can be slow).")
+    except Exception as exc:
+        print(f"FAILED: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def add_common(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--host", default=DEFAULT_HOST, help="iDRAC IP (or set IDRAC_HOST in ~/.config/idrac6-bridge/env)")
+    p.add_argument("--user", default=DEFAULT_USER, help="IPMI username (default root)")
+    p.add_argument(
+        "--password",
+        default=DEFAULT_PASS,
+        help="IPMI password (default calvin — change if yours differs)",
+    )
+    p.add_argument("--port", type=int, default=DEFAULT_PORT, help="iDRAC HTTPS port")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Use Dell iDRAC 6 from modern hardware (TLS proxy + IPMI CLI).",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Environment overrides: IDRAC_HOST, IDRAC_USER, IDRAC_PASS, IDRAC_PORT, IDRAC_PROXY_PORT
+
+Examples:
+  %(prog)s proxy
+  %(prog)s console              # virtual KVM (auto: jnlp then jar fallback)
+  %(prog)s console --mode jar   # skip jnlp, launch avctKVM.jar directly
+  %(prog)s power status
+  IDRAC_PASS=secret %(prog)s info
+""",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_proxy = sub.add_parser("proxy", help="Local web UI proxy (fixes TLS 1.0)")
+    add_common(p_proxy)
+    p_proxy.add_argument(
+        "--listen",
+        type=int,
+        default=DEFAULT_LISTEN,
+        help=f"Local port (default {DEFAULT_LISTEN})",
+    )
+    p_proxy.set_defaults(func=cmd_proxy)
+
+    p_power = sub.add_parser("power", help="Power control via IPMI")
+    add_common(p_power)
+    p_power.add_argument(
+        "action",
+        choices=["status", "on", "off", "cycle", "soft"],
+        help="Power action",
+    )
+    p_power.set_defaults(func=cmd_power)
+
+    p_sol = sub.add_parser("sol", help="Serial-over-LAN console")
+    add_common(p_sol)
+    p_sol.add_argument(
+        "--baud",
+        choices=["9.6", "19.2", "57.6", "115.2"],
+        help="SOL bit rate in kbps (default 115.2; must match BIOS Failsafe Baud)",
+    )
+    p_sol.set_defaults(func=cmd_sol)
+
+    p_shelp = sub.add_parser("sol-setup", help="Fix blank SOL screen (BIOS redirect steps)")
+    add_common(p_shelp)
+    p_shelp.set_defaults(func=cmd_sol_setup)
+
+    p_fix = sub.add_parser(
+        "fix-sol",
+        help="Auto-fix SOL baud + schedule BIOS serial redirect (SSH/racadm)",
+    )
+    add_common(p_fix)
+    p_fix.set_defaults(func=cmd_fix_sol)
+
+    p_bbios = sub.add_parser("boot-bios", help="Reboot server into BIOS setup once")
+    add_common(p_bbios)
+    p_bbios.set_defaults(func=cmd_boot_bios)
+
+    p_vnc = sub.add_parser(
+        "vnc",
+        help="Graphical KVM via Docker (browser/VNC — not native iDRAC VNC)",
+    )
+    p_vnc.set_defaults(func=cmd_vnc)
+
+    p_info = sub.add_parser("info", help="Quick hardware / sensor dump")
+    add_common(p_info)
+    p_info.set_defaults(func=cmd_info)
+
+    p_test = sub.add_parser("test-tls", help="Verify legacy TLS reachability")
+    add_common(p_test)
+    p_test.set_defaults(func=cmd_test_tls)
+
+    p_console = sub.add_parser(
+        "console",
+        help="Launch virtual KVM viewer (JNLP or direct jar)",
+    )
+    add_common(p_console)
+    p_console.add_argument(
+        "--mode",
+        choices=["auto", "jnlp", "jar"],
+        default="auto",
+        help="auto=try viewer.jnlp then jar; jnlp=JNLP only; jar=direct launch",
+    )
+    p_console.add_argument(
+        "--cache",
+        help="Directory for downloaded jars (default ~/.cache/idrac6-bridge/HOST)",
+    )
+    p_console.add_argument(
+        "--save-jnlp",
+        help="Where to save viewer.jnlp (default: cache dir)",
+    )
+    p_console.set_defaults(func=cmd_console_handler)
+
+    p_cgui = sub.add_parser(
+        "console-gui",
+        help="Open KVM in a macOS .app (use if Terminal launch shows no window)",
+    )
+    p_cgui.set_defaults(func=cmd_console_gui)
+
+    p_open = sub.add_parser("open-jnlp", help="Launch viewer.jnlp (parses session tokens)")
+    p_open.add_argument("file", help="Path to viewer.jnlp")
+    p_open.add_argument("--host", default=DEFAULT_HOST, help="Real iDRAC IP if JNLP lists 127.0.0.1")
+    p_open.set_defaults(func=cmd_open_jnlp)
+
+    p_setup = sub.add_parser("setup-java", help="Show Java / OpenWebStart install steps")
+    p_setup.set_defaults(func=cmd_setup_java)
+
+    p_jdk = sub.add_parser("bootstrap-jdk", help="Download portable JDK (no sudo)")
+    p_jdk.set_defaults(func=cmd_bootstrap_jdk)
+
+    args = parser.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

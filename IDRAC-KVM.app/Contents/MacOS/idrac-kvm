@@ -1,0 +1,10 @@
+#!/bin/bash
+# macOS GUI launcher — Java KVM windows often stay invisible when started from Terminal.
+set -euo pipefail
+APP_ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
+if [[ -f "${HOME}/.config/idrac6-bridge/env" ]]; then
+  # shellcheck disable=SC1091
+  source "${HOME}/.config/idrac6-bridge/env"
+fi
+cd "${APP_ROOT}"
+exec ./idrac6-bridge console --mode jar

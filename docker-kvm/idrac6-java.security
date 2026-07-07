@@ -1,0 +1,8 @@
+# Drop-in Java security overrides for Dell iDRAC 6 (TLS 1.0, 3DES, SHA1).
+# Use: java -Djava.security.properties=idrac6-java.security ...
+#
+# Merged on top of the JVM default java.security (Java 9+).
+
+jdk.tls.disabledAlgorithms=SSLv3, RC4, DES, DH keySize < 1024, EC keySize < 224, anon, NULL
+jdk.certpath.disabledAlgorithms=MD2
+jdk.jar.disabledAlgorithms=

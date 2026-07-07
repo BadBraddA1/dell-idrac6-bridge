@@ -1,0 +1,30 @@
+# Secrets — never commit
+.env
+*.env
+!env.example
+phone.env
+
+# Local config (copy from env.example)
+.config/
+
+# Python
+__pycache__/
+*.py[cod]
+.Python
+*.egg-info/
+.venv/
+venv/
+
+# macOS
+.DS_Store
+
+# Cached KVM jars (downloaded per-host)
+.cache/
+
+# Docker volumes / local overrides
+docker-compose.override.yml
+
+# Editor
+.idea/
+.vscode/
+*.swp

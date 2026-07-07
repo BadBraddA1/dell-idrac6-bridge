@@ -1,0 +1,38 @@
+# VNC / browser access to iDRAC 6 KVM (runs Java in Linux, exposes VNC to your Mac).
+#
+# iDRAC port 5900 is NOT standard VNC — you cannot use Screen Sharing directly.
+# This container runs the Dell Java viewer inside Linux and re-exposes it as real VNC.
+#
+# Prerequisites: Docker Desktop running
+#
+# Usage:
+#   docker compose -f docker-vnc.yml up
+#
+# Then open:
+#   Browser: http://127.0.0.1:5800
+#   VNC app: 127.0.0.1:5901  (password usually not required on localhost)
+#
+# Credentials from ~/.config/idrac6-bridge/env (IDRAC_HOST, IDRAC_USER, IDRAC_PASS)
+
+services:
+  idrac6-vnc:
+    image: domistyle/idrac6:latest
+    platform: linux/amd64
+    container_name: idrac6-vnc
+    ports:
+      - "5800:5800"   # noVNC / web GUI
+      - "5901:5900"   # VNC (5901 locally — avoid clash with iDRAC's 5900)
+    environment:
+      IDRAC_HOST: ${IDRAC_HOST}
+      IDRAC_USER: ${IDRAC_USER:-root}
+      IDRAC_PASSWORD: ${IDRAC_PASS}
+      IDRAC_PORT: "443"
+      IDRAC_KEYCODE_HACK: "false"
+    volumes:
+      - idrac6-jars:/app
+      - ./startapp-patched.sh:/startapp.sh:ro
+      - ./idrac6-java.security:/app/java.security:ro
+    restart: unless-stopped
+
+volumes:
+  idrac6-jars:

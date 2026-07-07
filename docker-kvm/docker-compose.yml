@@ -1,0 +1,14 @@
+services:
+  idrac6-kvm:
+    build: .
+    platform: linux/amd64
+    container_name: idrac6-kvm
+    ports:
+      - "5901:5900"
+    environment:
+      IDRAC_HOST: ${IDRAC_HOST}
+      IDRAC_USER: ${IDRAC_USER:-root}
+      IDRAC_PASSWORD: ${IDRAC_PASS}
+      IDRAC_PORT: "443"
+    shm_size: "256mb"
+    restart: unless-stopped
