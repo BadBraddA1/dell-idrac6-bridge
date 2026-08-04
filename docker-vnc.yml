@@ -20,8 +20,9 @@ services:
     platform: linux/amd64
     container_name: idrac6-vnc
     ports:
-      - "5800:5800"   # noVNC / web GUI
-      - "5901:5900"   # VNC (5901 locally — avoid clash with iDRAC's 5900)
+      # Localhost only — reach via SSH tunnel / Tailscale, never LAN-wide
+      - "127.0.0.1:5800:5800"   # noVNC / web GUI
+      - "127.0.0.1:5901:5900"   # VNC (5901 locally — avoid clash with iDRAC's 5900)
     environment:
       IDRAC_HOST: ${IDRAC_HOST}
       IDRAC_USER: ${IDRAC_USER:-root}

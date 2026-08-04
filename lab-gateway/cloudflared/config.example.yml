@@ -1,0 +1,13 @@
+# Example Cloudflare Tunnel ingress for lab-gateway.
+# Prefer token install (setup-tunnel.sh) which writes credentials under /etc/cloudflared.
+#
+# Hostname CF_IDRAC_HOSTNAME must have a CNAME (or proxied DNS) to the tunnel,
+# and a Cloudflare Access application in front of it.
+
+tunnel: LAB_GATEWAY_TUNNEL_ID
+credentials-file: /etc/cloudflared/LAB_GATEWAY_TUNNEL_ID.json
+
+ingress:
+  - hostname: idrac.example.com
+    service: http://127.0.0.1:8443
+  - service: http_status:404

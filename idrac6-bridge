@@ -42,6 +42,7 @@ DEFAULT_USER = env("IDRAC_USER", "root")
 DEFAULT_PASS = env("IDRAC_PASS", "calvin")
 DEFAULT_PORT = int(env("IDRAC_PORT", "443"))
 DEFAULT_LISTEN = int(env("IDRAC_PROXY_PORT", "8443"))
+DEFAULT_BIND = env("IDRAC_PROXY_BIND", "127.0.0.1")
 
 CONFIG_HELP = """iDRAC host not configured.
 
@@ -93,10 +94,11 @@ def run_ipmi(host: str, user: str, password: str, args: list[str]) -> int:
 
 def cmd_proxy(args: argparse.Namespace) -> int:
     args.host = require_host(args.host)
-    print(f"Proxy: http://127.0.0.1:{args.listen} -> https://{args.host}:{args.port}")
+    bind = getattr(args, "bind", None) or DEFAULT_BIND
+    print(f"Proxy: http://{bind}:{args.listen} -> https://{args.host}:{args.port}")
     print("Open that URL in Safari/Chrome/Firefox for the iDRAC web UI.")
     print("(Virtual console still needs Java — see README.)")
-    run_proxy(args.host, args.port, args.listen)
+    run_proxy(args.host, args.port, args.listen, bind_host=bind)
     return 0
 
 
@@ -397,7 +399,8 @@ def main() -> int:
         description="Use Dell iDRAC 6 from modern hardware (TLS proxy + IPMI CLI).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
-Environment overrides: IDRAC_HOST, IDRAC_USER, IDRAC_PASS, IDRAC_PORT, IDRAC_PROXY_PORT
+Environment overrides: IDRAC_HOST, IDRAC_USER, IDRAC_PASS, IDRAC_PORT,
+IDRAC_PROXY_PORT, IDRAC_PROXY_BIND
 
 Examples:
   %(prog)s proxy
@@ -416,6 +419,11 @@ Examples:
         type=int,
         default=DEFAULT_LISTEN,
         help=f"Local port (default {DEFAULT_LISTEN})",
+    )
+    p_proxy.add_argument(
+        "--bind",
+        default=DEFAULT_BIND,
+        help=f"Bind address (default {DEFAULT_BIND}; never 0.0.0.0)",
     )
     p_proxy.set_defaults(func=cmd_proxy)
 
