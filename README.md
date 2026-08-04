@@ -198,7 +198,9 @@ No pip packages required (Python 3.9+ stdlib only).
 
 **Console won't connect** — Try `console --mode jar` after `bootstrap-jdk`. Needs Temurin 8 + `avctVMAPI_DLLMac64.jar` (auto-downloaded).
 
-**502 from proxy** — iDRAC rebooting or HTTPS stuck; try `./idrac6-bridge power cycle`.
+**502 from proxy (`Upstream iDRAC error: [SSL] internal error`)** — Python 3.13+ with OpenSSL 3.6+ no longer supports `ssl.PROTOCOL_TLSv1`. Update to the latest `proxy.py` (uses `PROTOCOL_TLS_CLIENT` + `@SECLEVEL=0`), restart the proxy, and run `./idrac6-bridge test-tls`. If that passes but pages still fail, the iDRAC may be rebooting — try `./idrac6-bridge power cycle`.
+
+**502 from proxy (other)** — iDRAC rebooting or HTTPS stuck; try `./idrac6-bridge power cycle`.
 
 ## License
 

@@ -13,15 +13,25 @@ from urllib.parse import urljoin, urlparse
 
 def legacy_ssl_context() -> ssl.SSLContext:
     """Build an SSL context old enough for iDRAC 6 (TLS 1.0, weak ciphers)."""
-    # iDRAC 6 only speaks TLS 1.0. PROTOCOL_TLS_CLIENT + seclevel hacks fail on macOS
-    # Python linked to OpenSSL 3; the dedicated TLSv1 context with DEFAULT ciphers works.
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1)
+    # iDRAC 6 only speaks TLS 1.0 with legacy ciphers (e.g. DHE-RSA-AES256-SHA).
+    # Python 3.13+ linked to OpenSSL 3.6+ rejects ssl.PROTOCOL_TLSv1 with
+    # "[SSL] internal error". PROTOCOL_TLS_CLIENT + min TLSv1 + SECLEVEL=0 works.
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
-    try:
-        ctx.set_ciphers("DEFAULT")
-    except ssl.SSLError:
-        ctx.set_ciphers("AES256-SHA:DHE-RSA-AES256-SHA:ALL")
+    ctx.minimum_version = ssl.TLSVersion.TLSv1
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    if hasattr(ssl, "OP_LEGACY_SERVER_CONNECT"):
+        ctx.options |= ssl.OP_LEGACY_SERVER_CONNECT
+    for ciphers in (
+        "DEFAULT@SECLEVEL=0",
+        "AES256-SHA:DHE-RSA-AES256-SHA:ALL:@SECLEVEL=0",
+    ):
+        try:
+            ctx.set_ciphers(ciphers)
+            break
+        except ssl.SSLError:
+            continue
     return ctx
 
 
