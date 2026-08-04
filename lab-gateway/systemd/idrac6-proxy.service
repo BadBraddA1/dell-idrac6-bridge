@@ -1,0 +1,22 @@
+[Unit]
+Description=iDRAC 6 legacy TLS web proxy (localhost only)
+Documentation=https://github.com/BadBraddA1/dell-idrac6-bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Defaults first; EnvironmentFile overrides
+Environment=IDRAC_PROXY_PORT=8443
+Environment=IDRAC_PROXY_BIND=127.0.0.1
+EnvironmentFile=-/etc/lab-gateway/env
+EnvironmentFile=-/root/.config/idrac6-bridge/env
+WorkingDirectory=/opt/dell-idrac6-bridge
+ExecStart=/opt/dell-idrac6-bridge/idrac6-bridge proxy --listen ${IDRAC_PROXY_PORT} --bind ${IDRAC_PROXY_BIND}
+Restart=on-failure
+RestartSec=3
+# Do not expose on LAN; Cloudflare Tunnel and SSH hit 127.0.0.1
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

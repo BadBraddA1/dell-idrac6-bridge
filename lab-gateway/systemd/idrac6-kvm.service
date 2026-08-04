@@ -1,0 +1,21 @@
+[Unit]
+Description=iDRAC 6 graphical KVM (Docker noVNC) — start on demand
+Documentation=https://github.com/BadBraddA1/dell-idrac6-bridge
+After=network-online.target docker.service
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/lab-gateway/env
+EnvironmentFile=-/root/.config/idrac6-bridge/env
+WorkingDirectory=/opt/dell-idrac6-bridge
+# Bind only to localhost so LAN cannot hit noVNC/VNC without Tailscale/SSH
+ExecStart=/usr/bin/docker compose -f docker-vnc.yml up -d --force-recreate
+ExecStartPost=/bin/sleep 2
+ExecStop=/usr/bin/docker compose -f docker-vnc.yml down
+# Heavy / amd64 emulation on Pi — do not enable at boot by default
+
+[Install]
+WantedBy=multi-user.target

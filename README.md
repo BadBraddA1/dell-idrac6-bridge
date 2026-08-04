@@ -177,7 +177,22 @@ Your iDRAC user needs **Virtual Console** privilege (iDRAC → Users).
 ./idrac6-bridge setup-java         # show Java install help
 ```
 
-Environment variables: `IDRAC_HOST`, `IDRAC_USER`, `IDRAC_PASS`, `IDRAC_PORT`, `IDRAC_PROXY_PORT`
+Environment variables: `IDRAC_HOST`, `IDRAC_USER`, `IDRAC_PASS`, `IDRAC_PORT`, `IDRAC_PROXY_PORT`, `IDRAC_PROXY_BIND`
+
+## Lab gateway (Pi backup path)
+
+When your Proxmox Tailscale node is down you lose the lab. Run an always-on Pi on the same LAN as a **subnet router + Cloudflare Tunnel + this proxy**.
+
+See **[lab-gateway/README.md](lab-gateway/README.md)** and **[lab-gateway/RECOVERY.md](lab-gateway/RECOVERY.md)** for install, systemd units, and offsite recovery.
+
+```bash
+cd lab-gateway
+sudo cp env.example /etc/lab-gateway/env   # edit secrets
+sudo ./install.sh
+sudo ./tailscale/setup-subnet-router.sh
+sudo ./cloudflared/setup-tunnel.sh
+./scripts/verify.sh
+```
 
 ## How it works
 

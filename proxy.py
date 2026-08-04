@@ -153,8 +153,19 @@ class IDRACProxyHandler(BaseHTTPRequestHandler):
         self._proxy()
 
 
-def run_proxy(idrac_host: str, idrac_port: int, listen_port: int) -> None:
+def run_proxy(
+    idrac_host: str,
+    idrac_port: int,
+    listen_port: int,
+    bind_host: str = "127.0.0.1",
+) -> None:
     ctx = legacy_ssl_context()
+    # Never default to all interfaces — lab-gateway exposes via Tunnel/SSH only.
+    bind = (bind_host or "127.0.0.1").strip() or "127.0.0.1"
+    if bind in ("0.0.0.0", "::", "[::]"):
+        raise ValueError(
+            f"Refusing to bind proxy to {bind}; use 127.0.0.1 (or a Tailscale IP)"
+        )
 
     handler = type(
         "Handler",
@@ -166,7 +177,7 @@ def run_proxy(idrac_host: str, idrac_port: int, listen_port: int) -> None:
         },
     )
 
-    server = ThreadingHTTPServer(("127.0.0.1", listen_port), handler)
+    server = ThreadingHTTPServer((bind, listen_port), handler)
     server.daemon_threads = True
     try:
         server.serve_forever()
