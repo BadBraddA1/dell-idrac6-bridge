@@ -274,11 +274,11 @@ Then: colima start -f
 """, file=sys.stderr)
         return 1
     compose = base / "docker-vnc.yml"
-    env = docker_env()
+    compose_env = docker_env()
     print("Starting iDRAC 6 VNC gateway (first start downloads jars, ~30s) ...")
     print("Browser: http://127.0.0.1:5800   VNC: 127.0.0.1:5901")
     print("Stop with Ctrl+C")
-    return subprocess.call(compose_cmd + ["-f", str(compose), "up"], env=env)
+    return subprocess.call(compose_cmd + ["-f", str(compose), "up"], env=compose_env)
 
 
 def cmd_boot_bios(args: argparse.Namespace) -> int:
