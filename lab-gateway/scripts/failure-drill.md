@@ -19,7 +19,7 @@ Run after install, from a phone or laptop **off the lab Wi‑Fi** (cellular / ot
 | Item | Value |
 |------|-------|
 | Pi MagicDNS | lab-gateway |
-| Lab CIDR | 192.168.0.0/24 (confirm) |
-| iDRAC IP | 192.168.0.81 (confirm) |
+| Lab CIDR | 192.168.1.0/24 (confirm) |
+| iDRAC IP | 192.168.1.120 (confirm) |
 | CF hostname | |
 | Date verified | |

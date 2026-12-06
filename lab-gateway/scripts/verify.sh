@@ -9,9 +9,9 @@ if [[ -f "${ENV_FILE}" ]]; then
   set -a && source "${ENV_FILE}" && set +a
 fi
 
-IDRAC_HOST="${IDRAC_HOST:-192.168.0.81}"
+IDRAC_HOST="${IDRAC_HOST:-192.168.1.120}"
 IDRAC_PROXY_PORT="${IDRAC_PROXY_PORT:-8443}"
-LAB_CIDR="${LAB_CIDR:-192.168.0.0/24}"
+LAB_CIDR="${LAB_CIDR:-192.168.1.0/24}"
 BRIDGE_DIR="${BRIDGE_DIR:-/opt/dell-idrac6-bridge}"
 CF_IDRAC_HOSTNAME="${CF_IDRAC_HOSTNAME:-}"
 FAIL=0

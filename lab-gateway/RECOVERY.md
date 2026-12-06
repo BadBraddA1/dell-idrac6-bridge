@@ -10,7 +10,7 @@ Always-on services:
 
 | Service | Purpose |
 |---------|---------|
-| Tailscale subnet router | Advertise `LAB_CIDR` (default `192.168.0.0/24`) so offsite devices reach lab LAN IPs |
+| Tailscale subnet router | Advertise `LAB_CIDR` (default `192.168.1.0/24`) so offsite devices reach lab LAN IPs |
 | `idrac6-proxy.service` | Legacy TLS proxy → iDRAC web UI on `http://127.0.0.1:8443` |
 | `cloudflared` | Public hostname → that proxy, **behind Cloudflare Access** |
 | `idrac6-kvm.service` | Optional Docker noVNC KVM — **manual start only** |
